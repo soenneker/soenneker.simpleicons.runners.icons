@@ -57,15 +57,26 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
 
             var svgFiles = await _directoryUtil.GetFilesByExtension(upstreamIconsDirectory, ".svg", cancellationToken: cancellationToken);
 
+            // Both directories are flat. Sorting source paths preserves the target filename order.
+            svgFiles.Sort(StringComparer.Ordinal);
+            var hash = new XxHash3();
             foreach (string svgFile in svgFiles)
             {
-                string targetPath = Path.Combine(targetResourcesDirectory, Path.GetFileName(svgFile));
-                await CopySvgWithoutDimensions(svgFile, targetPath, cancellationToken);
+                string name = Path.GetFileName(svgFile);
+                string targetPath = Path.Combine(targetResourcesDirectory, name);
+                string? svg = await _fileUtil.TryRead(svgFile, cancellationToken: cancellationToken);
+                if (svg is null)
+                    throw new FileNotFoundException("Could not read SVG file", svgFile);
+
+                string normalized = RemoveSvgDimensionAttributes(svg);
+                await _fileUtil.Write(targetPath, normalized, cancellationToken: cancellationToken);
+                AppendLine(hash, name);
+                AppendLine(hash, normalized);
             }
 
             _logger.LogInformation("Copied {Count} SimpleIcons SVG resources from upstream commit {UpstreamCommit}", svgFiles.Count, upstreamCommit);
 
-            string newHash = await HashSvgDirectory(targetResourcesDirectory, cancellationToken);
+            string newHash = hash.GetCurrentHashAsUInt64().ToString("x16", CultureInfo.InvariantCulture);
             string hashPath = Path.Combine(targetDirectory, HashFileName);
             string? existingHash = await _fileUtil.TryRead(hashPath, cancellationToken: cancellationToken);
 
@@ -107,27 +118,6 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
         await _gitUtil.CommitAndPush(targetDirectory, $"Update SimpleIcons from upstream {upstreamCommit[..12]}", token, name, email, cancellationToken);
     }
 
-    private async ValueTask<string> HashSvgDirectory(string directory, CancellationToken cancellationToken)
-    {
-        var svgFiles = await _directoryUtil.GetFilesByExtension(directory, ".svg", cancellationToken: cancellationToken);
-        svgFiles.Sort(StringComparer.Ordinal);
-        var hash = new XxHash3();
-
-        foreach (string svgFile in svgFiles)
-        {
-            string relativePath = Path.GetRelativePath(directory, svgFile).Replace('\\', '/');
-            string? svg = await _fileUtil.TryRead(svgFile, cancellationToken: cancellationToken);
-
-            if (svg is null)
-                throw new FileNotFoundException("Could not read SVG file", svgFile);
-
-            AppendLine(hash, relativePath);
-            AppendLine(hash, svg);
-        }
-
-        return hash.GetCurrentHashAsUInt64().ToString("x16", CultureInfo.InvariantCulture);
-    }
-
     private static void AppendLine(XxHash3 hash, string value)
     {
         int size = Encoding.UTF8.GetMaxByteCount(value.Length);
@@ -154,16 +144,6 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
 
         if (!successful)
             throw new InvalidOperationException($"{Constants.Library} build failed");
-    }
-
-    private async ValueTask CopySvgWithoutDimensions(string sourcePath, string targetPath, CancellationToken cancellationToken)
-    {
-        string? svg = await _fileUtil.TryRead(sourcePath, cancellationToken: cancellationToken);
-
-        if (svg is null)
-            throw new FileNotFoundException("Could not read SVG file", sourcePath);
-
-        await _fileUtil.Write(targetPath, RemoveSvgDimensionAttributes(svg), cancellationToken: cancellationToken);
     }
 
     private static string RemoveSvgDimensionAttributes(string svg)
