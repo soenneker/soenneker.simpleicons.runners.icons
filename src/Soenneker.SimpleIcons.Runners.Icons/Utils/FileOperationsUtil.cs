@@ -62,15 +62,15 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
             var hash = new XxHash3();
             foreach (string svgFile in svgFiles)
             {
-                string name = Path.GetFileName(svgFile);
-                string targetPath = Path.Combine(targetResourcesDirectory, name);
+                ReadOnlySpan<char> name = Path.GetFileName(svgFile.AsSpan());
+                string targetPath = Path.Join(targetResourcesDirectory, name);
                 string? svg = await _fileUtil.TryRead(svgFile, cancellationToken: cancellationToken);
                 if (svg is null)
                     throw new FileNotFoundException("Could not read SVG file", svgFile);
 
                 string normalized = RemoveSvgDimensionAttributes(svg);
                 await _fileUtil.Write(targetPath, normalized, cancellationToken: cancellationToken);
-                AppendLine(hash, name);
+                AppendLine(hash, Path.GetFileName(svgFile.AsSpan()));
                 AppendLine(hash, normalized);
             }
 
@@ -118,7 +118,7 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
         await _gitUtil.CommitAndPush(targetDirectory, $"Update SimpleIcons from upstream {upstreamCommit[..12]}", token, name, email, cancellationToken);
     }
 
-    private static void AppendLine(XxHash3 hash, string value)
+    private static void AppendLine(XxHash3 hash, ReadOnlySpan<char> value)
     {
         int size = Encoding.UTF8.GetMaxByteCount(value.Length);
         byte[]? rented = null;
